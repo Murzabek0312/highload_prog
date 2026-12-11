@@ -1,0 +1,108 @@
+x-core-site: &core-site ./hadoop/conf/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+x-hdfs-site: &hdfs-site ./hadoop/conf/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+
+x-hadoop: &hadoop
+  image: ghcr.io/apache/hadoop:3.5.0
+  user: root
+  environment:
+    HADOOP_HEAPSIZE_MAX: "512"
+  entrypoint: [hdfs]
+
+x-datanode: &datanode
+  <<: *hadoop
+  command: [datanode]
+  depends_on:
+    namenode:
+      condition: service_healthy
+
+services:
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    entrypoint: [/bin/sh, /opt/hw4/namenode.sh]
+    volumes:
+      - *core-site
+      - *hdfs-site
+      - ./hadoop/namenode.sh:/opt/hw4/namenode.sh:ro
+      - namenode-data:/hdfs/name
+    healthcheck:
+      test: [CMD, hdfs, dfsadmin, -safemode, get]
+      interval: 5s
+      timeout: 8s
+      retries: 20
+
+  datanode-1:
+    <<: *datanode
+    hostname: datanode-1
+    volumes:
+      - *core-site
+      - *hdfs-site
+      - datanode-1-data:/hdfs/data
+
+  datanode-2:
+    <<: *datanode
+    hostname: datanode-2
+    volumes:
+      - *core-site
+      - *hdfs-site
+      - datanode-2-data:/hdfs/data
+
+  datanode-3:
+    <<: *datanode
+    hostname: datanode-3
+    volumes:
+      - *core-site
+      - *hdfs-site
+      - datanode-3-data:/hdfs/data
+
+  hdfs-init:
+    <<: *hadoop
+    build:
+      context: ./hadoop
+    image: hw4-hadoop-client:3.5.0
+    entrypoint: [/bin/sh, /opt/hw4/init.sh]
+    volumes:
+      - *core-site
+      - *hdfs-site
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode-1:
+        condition: service_started
+      datanode-2:
+        condition: service_started
+      datanode-3:
+        condition: service_started
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.12.129
+    environment:
+      CLICKHOUSE_PASSWORD: hw4-local-admin
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://clickhouse:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4.2-alpine
+    command: [redis-server, /usr/local/etc/redis/redis.conf]
+    volumes:
+      - redis-data:/data
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./redis/load.sh:/opt/hw4/load.sh:ro
+
+volumes:
+  namenode-data:
+  datanode-1-data:
+  datanode-2-data:
+  datanode-3-data:
+  clickhouse-data:
+  redis-data:
